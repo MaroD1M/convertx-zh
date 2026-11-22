@@ -30,7 +30,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - run: npm ci --no-audit --no-fund
 
@@ -95,8 +94,6 @@ jobs:
           build-args: |
             BASE_IMAGE=${{ steps.upstream.outputs.base }}
             SOURCE_URL=https://github.com/${{ github.repository }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
           provenance: true
           sbom: true
 
