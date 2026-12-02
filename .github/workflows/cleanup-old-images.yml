@@ -1,0 +1,104 @@
+name: Cleanup Old Image Versions
+
+# 每次 main 推送都会产生一个 sha-* 镜像 tag，这里只清理多余的 sha-* 版本
+# 和长期未引用的无 tag 版本，latest 与当前上游版本始终保留。
+
+on:
+  workflow_dispatch:
+    inputs:
+      keep_sha:
+        description: '保留最近几个 sha-* 镜像版本'
+        required: false
+        default: '3'
+        type: string
+  schedule:
+    - cron: '37 4 * * 0'
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: cleanup-old-images
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Delete stale image versions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          PACKAGE: convertx-zh
+          KEEP_SHA: ${{ github.event.inputs.keep_sha || '3' }}
+          UNTAGGED_DAYS: '30'
+        run: |
+          set -euo pipefail
+          owner="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          keep_sha="$(printf '%s' "${KEEP_SHA:-3}" | tr -cd '0-9')"
+          [ -n "$keep_sha" ] || keep_sha=3
+          current="$(jq -r .version zh/upstream.json)"
+
+          gh api --paginate "users/$owner/packages/container/$PACKAGE/versions?per_page=100" \
+            --jq '.[] | [.id, (((.metadata.container.tags // []) | join(",")) | if . == "" then "-" else . end), (.created_at // "")] | @tsv' > /tmp/versions.tsv
+
+          keep_file="$(mktemp)"
+          printf 'latest\n%s\n' "$current" > "$keep_file"
+          awk -F'\t' '$2 != "-" { n=split($2, a, ","); for (i = 1; i <= n; i++) if (a[i] ~ /^sha-/) print $1 "\t" a[i] "\t" $3 }' /tmp/versions.tsv \
+            | sort -t$'\t' -k3 -r | head -n "$keep_sha" | cut -f2 >> "$keep_file"
+          sort -u "$keep_file" -o "$keep_file"
+
+          echo "Preserving tags:"
+          cat "$keep_file"
+
+          cutoff="$(date -u -d '30 days ago' +%s)"
+          delete_ids="$(mktemp)"
+
+          while IFS=$'\t' read -r id tags created; do
+            [ -z "$id" ] && continue
+            if [ "$tags" = "-" ]; then
+              ts="$(date -d "$created" +%s 2>/dev/null || echo 0)"
+              if [ "${ts:-0}" -gt 0 ] && [ "$ts" -lt "$cutoff" ]; then
+                echo "Queuing untagged version $id (created $created)"
+                echo "$id" >> "$delete_ids"
+              fi
+              continue
+            fi
+
+            keep=0
+            IFS=',' read -ra tag_array <<< "$tags"
+            for tag in "${tag_array[@]}"; do
+              if grep -Fxq "$tag" "$keep_file"; then
+                keep=1
+                break
+              fi
+              case "$tag" in
+                sha-*) ;;
+                *) keep=1; break ;;
+              esac
+            done
+            if [ "$keep" -eq 0 ]; then
+              echo "Queuing $PACKAGE:$tags (version $id)"
+              echo "$id" >> "$delete_ids"
+            fi
+          done < /tmp/versions.tsv
+
+          if [ ! -s "$delete_ids" ]; then
+            echo "Nothing to delete."
+            exit 0
+          fi
+
+          echo "Deleting $(grep -c . "$delete_ids") version(s)"
+          export owner PACKAGE
+          delete_version() {
+            if ! out=$(gh api --method DELETE "users/$owner/packages/container/$PACKAGE/versions/$1" 2>&1); then
+              echo "  delete failed $1: $(printf '%s' "$out" | head -c 300)"
+            fi
+          }
+          export -f delete_version
+          xargs -P 4 -n 1 bash -c 'delete_version "$0"' < "$delete_ids"
