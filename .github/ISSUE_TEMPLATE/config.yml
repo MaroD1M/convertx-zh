@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 技术文档与故障排查
+    url: https://github.com/MaroD1M/convertx-zh/blob/main/docs/TECHNICAL.md
+    about: 部署、翻译维护和排障说明
+  - name: 上游项目 Issues
+    url: https://github.com/C4illin/ConvertX/issues
+    about: 与汉化无关的上游功能或转换问题可先在上游确认
+  - name: 安全报告
+    url: https://github.com/MaroD1M/convertx-zh/security/advisories/new
+    about: 请勿在公开 Issue 中提交安全问题或密钥
