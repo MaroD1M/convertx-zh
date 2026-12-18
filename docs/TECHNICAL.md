@@ -175,7 +175,7 @@ ConvertX 依赖 LibreOffice、FFmpeg、ImageMagick、Calibre 等大量外部工�
 
 | 工作流 | 触发 | 作用 |
 | --- | --- | --- |
-| `sync-upstream.yml` | 每天 03:17 UTC、手动 | 检查上游 Release，更新词典，开/更新同步 PR |
+| `sync-upstream.yml` | 每天 03:17 UTC、手动 | 检查上游 Release，仅新版本且无对应 PR 时更新词典并创建同步 PR，不重复评论提醒 |
 | `pr-check.yml` | PR、push main | `npm test`、严格覆盖率检查、严格应用补丁、Bun 构建 |
 | `docker-publish.yml` | push main 且改动 `zh/**` 或自身、手动 | 多架构镜像、GHCR 推送、源码 Release |
 

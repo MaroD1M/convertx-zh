@@ -1,7 +1,7 @@
 name: Sync upstream
 
-# 每天检查上游最新 Release，有新版本时更新词典并创建/更新 PR。
-# 若配置 SYNC_TOKEN，PR 才能自动触发 pull_request 检查。
+# 每天检查上游最新 Release，仅在上游发布新版本且尚无对应 PR 时更新词典并创建 PR。
+# 同一版本不会重复评论或提醒；若配置 SYNC_TOKEN，PR 才能自动触发 pull_request 检查。
 
 on:
   schedule:
@@ -38,12 +38,20 @@ jobs:
           set -euo pipefail
           TAG="$(gh release view --repo C4illin/ConvertX --json tagName --jq .tagName)"
           CURRENT="$(jq -r .version zh/upstream.json)"
+          BRANCH="chore/sync-${TAG//\//-}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "current=${CURRENT}" >> "$GITHUB_OUTPUT"
           if [ "$TAG" = "$CURRENT" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Upstream is still ${TAG}; nothing to do."
           else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
+            EXISTING="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state all --json number --jq '.[0].number // empty')"
+            if [ -n "$EXISTING" ]; then
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+              echo "PR #${EXISTING} already exists for ${TAG}; skipping duplicate notification."
+            else
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
       - name: Download upstream source
@@ -76,7 +84,7 @@ jobs:
             --source-url "https://github.com/${{ github.repository }}" > /tmp/apply.txt 2>&1
           cat /tmp/apply.txt
 
-      - name: Open or update pull request
+      - name: Open pull request
         if: steps.upstream.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.SYNC_TOKEN || secrets.GITHUB_TOKEN }}
@@ -84,6 +92,12 @@ jobs:
         run: |
           set -euo pipefail
           BRANCH="chore/sync-${TAG//\//-}"
+
+          EXISTING="$(gh pr list --head "$BRANCH" --state all --json number --jq '.[0].number // empty')"
+          if [ -n "$EXISTING" ]; then
+            echo "PR #${EXISTING} already exists for ${TAG}; skipping."
+            exit 0
+          fi
 
           {
             echo "自动同步上游 \`${TAG}\`。"
@@ -117,13 +131,8 @@ jobs:
           git commit -m "chore: sync upstream ${TAG}"
           git push --force origin "$BRANCH"
 
-          EXISTING="$(gh pr list --head "$BRANCH" --json number --jq '.[0].number // empty')"
-          if [ -n "$EXISTING" ]; then
-            gh pr comment "$EXISTING" --body-file /tmp/pr-body.md
-          else
-            gh pr create \
-              --base main \
-              --head "$BRANCH" \
-              --title "chore: 同步上游 ${TAG}" \
-              --body-file /tmp/pr-body.md
-          fi
+          gh pr create \
+            --base main \
+            --head "$BRANCH" \
+            --title "chore: 同步上游 ${TAG}" \
+            --body-file /tmp/pr-body.md
